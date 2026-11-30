@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
-	"time"
 )
 
 // The HTTP listener redirects to HTTPS with a 301, keeping the Host. When the
@@ -79,32 +77,4 @@ func TestListenV6BothOrNeither(t *testing.T) {
 		t.Fatalf("the HTTPS port was left open after the failure: %v", err)
 	}
 	again.Close()
-}
-
-// serve, which enables AAAA, is called only once the pair can be bound.
-func TestRetryV6ServesOnlyAfterBind(t *testing.T) {
-	busy, httpsPort := listenV6Local(t)
-	free, httpPort := listenV6Local(t)
-	free.Close()
-
-	served := make(chan struct{})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go retryV6(ctx, httpsPort, httpPort, 20*time.Millisecond, func(httpsLn, httpLn net.Listener) {
-		httpsLn.Close()
-		httpLn.Close()
-		close(served)
-	})
-
-	select {
-	case <-served:
-		t.Fatal("serve was called while the HTTPS port was occupied")
-	case <-time.After(100 * time.Millisecond):
-	}
-	busy.Close()
-	select {
-	case <-served:
-	case <-time.After(5 * time.Second):
-		t.Fatal("serve was not called after the port became free")
-	}
 }

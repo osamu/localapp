@@ -12,18 +12,13 @@ import (
 const testDomain = "localapp"
 
 // start runs a server on an ephemeral port and returns its listening address.
-func start(t *testing.T, domain string) string {
-	t.Helper()
-	_, addr := startServer(t, domain)
-	return addr
-}
-
-func startServer(t *testing.T, domain string) (*Server, string) {
+func start(t *testing.T, domain string, ipv6 ...bool) string {
 	t.Helper()
 	s, err := New(domain)
 	if err != nil {
 		t.Fatalf("New(%q): %v", domain, err)
 	}
+	s.IPv6 = len(ipv6) > 0 && ipv6[0]
 	l, err := Listen("127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -37,7 +32,7 @@ func startServer(t *testing.T, domain string) (*Server, string) {
 			t.Errorf("Serve: %v", err)
 		}
 	})
-	return s, l.Addr()
+	return l.Addr()
 }
 
 // exchange sends one query and returns the response. proto is "udp" or "tcp".
@@ -100,11 +95,10 @@ func TestAnswersLoopback(t *testing.T) {
 	}
 }
 
-// TestAnswersAAAAOnlyWithIPv6 checks that AAAA is answered with ::1 only
-// while IPv6 is enabled.
-func TestAnswersAAAAOnlyWithIPv6(t *testing.T) {
-	srv, addr := startServer(t, testDomain)
-	srv.SetIPv6(true)
+// TestAnswersAAAAWithIPv6 checks that AAAA is answered with ::1 when IPv6 is
+// enabled.
+func TestAnswersAAAAWithIPv6(t *testing.T) {
+	addr := start(t, testDomain, true)
 
 	for _, name := range []string{"localapp.", "app1.localapp.", "api.app1.localapp."} {
 		t.Run(name, func(t *testing.T) {
@@ -118,12 +112,6 @@ func TestAnswersAAAAOnlyWithIPv6(t *testing.T) {
 				t.Errorf("answer = %v, want AAAA ::1", resp.Answer[0])
 			}
 		})
-	}
-
-	srv.SetIPv6(false)
-	resp := exchange(t, addr, "udp", question("app1.localapp.", dns.TypeAAAA))
-	if len(resp.Answer) != 0 {
-		t.Errorf("answer after SetIPv6(false) = %v, want empty", resp.Answer)
 	}
 }
 

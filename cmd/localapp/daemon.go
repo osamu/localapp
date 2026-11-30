@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -32,8 +31,6 @@ const (
 	loopback   = "127.0.0.1"
 	loopbackV6 = "::1"
 )
-
-const v6RetryInterval = 10 * time.Second
 
 // shutdownTimeout is how long a graceful shutdown is awaited.
 const shutdownTimeout = 5 * time.Second
@@ -152,10 +149,15 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	}
 	opened = append(opened, httpLn)
 
-	listeners := &listenerSet{m: cfg.Listeners()}
+	listeners := cfg.Listeners()
 	httpsLn6, httpLn6, err := listenV6(cfg.HTTPSPort, cfg.HTTPPort)
 	if err != nil {
-		logger.Printf("warning: IPv6 loopback listeners are unavailable, serving IPv4 only and retrying every %s: %v", v6RetryInterval, err)
+		logger.Printf("warning: IPv6 loopback listeners are unavailable, serving IPv4 only: %v", err)
+	} else {
+		opened = append(opened, httpsLn6, httpLn6)
+		dnsSrv.IPv6 = true
+		listeners["https6"] = httpsLn6.Addr().String()
+		listeners["http6"] = httpLn6.Addr().String()
 	}
 
 	defer os.Remove(cfg.SocketPath)
@@ -170,7 +172,7 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 		Logs:      logs,
 		Domain:    cfg.Domain,
 		Version:   config.Version,
-		Listeners: listeners.snapshot,
+		Listeners: listeners,
 	})
 	px := proxy.New(store, proxy.Options{
 		Domain:    cfg.Domain,
@@ -181,7 +183,7 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 		Logs:      logs,
 		Domain:    cfg.Domain,
 		Version:   config.Version,
-		Listeners: listeners.snapshot,
+		Listeners: listeners,
 		StartedAt: time.Now(),
 	})
 	// No timeout is set: the first compile of a dev server can take tens of
@@ -207,6 +209,9 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	logger.Printf("localapp %s started (domain=%s apps=%d services=%d)", config.Version, cfg.Domain, apps, services)
 	logger.Printf("listener dns=%s https=%s http=%s control=%s",
 		dnsLn.Addr(), httpsLn.Addr(), httpLn.Addr(), cfg.SocketPath)
+	if httpsLn6 != nil {
+		logger.Printf("listener https6=%s http6=%s", httpsLn6.Addr(), httpLn6.Addr())
+	}
 	logger.Printf("root CA: %s", rootCA.CertPath())
 
 	// --- serve ---
@@ -227,24 +232,9 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	run("dns", func() error { return dnsSrv.Serve(ctx, dnsLn) })
 	run("https", func() error { return serveHTTP(ctx, httpsSrv, httpsLn, true) })
 	run("http", func() error { return serveHTTP(ctx, httpSrv, httpLn, false) })
-
-	// AAAA is enabled last, once both ::1 listeners are being served.
-	serveV6 := func(httpsLn6, httpLn6 net.Listener) {
+	if httpsLn6 != nil {
 		run("https6", func() error { return serveHTTP(ctx, httpsSrv, httpsLn6, true) })
 		run("http6", func() error { return serveHTTP(ctx, httpSrv, httpLn6, false) })
-		listeners.add("https6", httpsLn6.Addr().String())
-		listeners.add("http6", httpLn6.Addr().String())
-		dnsSrv.SetIPv6(true)
-		logger.Printf("listener https6=%s http6=%s", httpsLn6.Addr(), httpLn6.Addr())
-	}
-	if httpsLn6 != nil {
-		serveV6(httpsLn6, httpLn6)
-	} else {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			retryV6(ctx, cfg.HTTPSPort, cfg.HTTPPort, v6RetryInterval, serveV6)
-		}()
 	}
 
 	wg.Wait()
@@ -264,42 +254,6 @@ func listenV6(httpsPort, httpPort int) (httpsLn, httpLn net.Listener, err error)
 		return nil, nil, err
 	}
 	return httpsLn, httpLn, nil
-}
-
-// retryV6 retries listenV6 until it succeeds, then hands the pair to serve.
-func retryV6(ctx context.Context, httpsPort, httpPort int, interval time.Duration, serve func(httpsLn, httpLn net.Listener)) {
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		if httpsLn, httpLn, err := listenV6(httpsPort, httpPort); err == nil {
-			serve(httpsLn, httpLn)
-			return
-		}
-	}
-}
-
-// listenerSet is the listener map of status and the dashboard. The ::1 pair
-// may be added after startup.
-type listenerSet struct {
-	mu sync.Mutex
-	m  map[string]string
-}
-
-func (l *listenerSet) add(name, addr string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.m[name] = addr
-}
-
-func (l *listenerSet) snapshot() map[string]string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return maps.Clone(l.m)
 }
 
 // serveHTTP runs srv on ln and shuts it down gracefully when ctx is cancelled.

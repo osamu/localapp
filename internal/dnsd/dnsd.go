@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -38,12 +37,11 @@ type Server struct {
 	// domain is the lowercased FQDN (for example "localapp.").
 	domain string
 	ttl    uint32
-	ipv6   atomic.Bool
-}
 
-// SetIPv6 turns the AAAA answer (::1) on or off. Turn it on only while the
-// proxy listens on ::1; otherwise AAAA is NODATA.
-func (s *Server) SetIPv6(on bool) { s.ipv6.Store(on) }
+	// IPv6 makes AAAA answer ::1 instead of NODATA. Set it before Serve, and
+	// only when the proxy listens on ::1.
+	IPv6 bool
+}
 
 // New builds a Server that answers for domain and its subdomains.
 // An empty string or a value violating the label format is an error (so that a
@@ -87,7 +85,7 @@ func (s *Server) answer(m *dns.Msg, q dns.Question) {
 	switch {
 	case q.Qtype == dns.TypeA:
 		m.Answer = append(m.Answer, &dns.A{Hdr: hdr(dns.TypeA), A: loopbackV4})
-	case q.Qtype == dns.TypeAAAA && s.ipv6.Load():
+	case q.Qtype == dns.TypeAAAA && s.IPv6:
 		m.Answer = append(m.Answer, &dns.AAAA{Hdr: hdr(dns.TypeAAAA), AAAA: loopbackV6})
 	default:
 		// NODATA. The SOA lets resolvers cache it (RFC 2308).

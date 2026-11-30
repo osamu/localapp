@@ -25,8 +25,8 @@ type Options struct {
 	Domain string
 	// Version is the version reported by GET /v1/status.
 	Version string
-	// Listeners returns the listener map reported by GET /v1/status.
-	Listeners func() map[string]string
+	// Listeners is the listener map reported by GET /v1/status.
+	Listeners map[string]string
 	// ProbeTimeout is the TCP connect timeout of liveness probes. 0 means the
 	// default.
 	ProbeTimeout time.Duration
@@ -41,7 +41,7 @@ type Server struct {
 	store     *registry.Store
 	domain    string
 	version   string
-	listeners func() map[string]string
+	listeners map[string]string
 	probeTO   time.Duration
 	startedAt time.Time
 }
@@ -61,7 +61,7 @@ func NewServer(store *registry.Store, opts Options) *Server {
 		s.domain = "localapp"
 	}
 	if s.listeners == nil {
-		s.listeners = func() map[string]string { return map[string]string{} }
+		s.listeners = map[string]string{}
 	}
 	if s.probeTO <= 0 {
 		s.probeTO = registry.DefaultProbeTimeout
@@ -169,7 +169,7 @@ func (s *Server) handleStatus(w http.ResponseWriter) {
 		Version:   s.version,
 		UptimeSec: int64(time.Since(s.startedAt).Seconds()),
 		Domain:    s.domain,
-		Listeners: s.listeners(),
+		Listeners: s.listeners,
 		Apps:      apps,
 		Services:  services,
 	})
