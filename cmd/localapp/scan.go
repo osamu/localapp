@@ -94,7 +94,7 @@ func cmdScan(args []string) int {
 func excludedPorts(ctx context.Context, cfg config.Config) (map[int]bool, bool) {
 	exclude := map[int]bool{}
 	// The daemon's own listeners. Even while it is stopped they can be excluded
-	// from the configuration. The optional ::1 pair uses the same ports.
+	// from the configuration.
 	for _, addr := range cfg.Listeners() {
 		if p := scan.PortOf(addr); p > 0 {
 			exclude[p] = true

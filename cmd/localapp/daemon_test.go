@@ -48,8 +48,7 @@ func TestRedirectHandler(t *testing.T) {
 	}
 }
 
-// listenV6Local opens a listener on an ephemeral ::1 port and returns it with
-// its port. The test is skipped when IPv6 loopback is unavailable.
+// listenV6Local listens on an ephemeral ::1 port, or skips without IPv6.
 func listenV6Local(t *testing.T) (net.Listener, int) {
 	t.Helper()
 	ln, err := net.Listen("tcp6", "[::1]:0")
@@ -59,8 +58,7 @@ func listenV6Local(t *testing.T) (net.Listener, int) {
 	return ln, ln.Addr().(*net.TCPAddr).Port
 }
 
-// listenV6 returns both listeners or neither: when the HTTP bind fails, the
-// HTTPS listener it already opened is closed again.
+// When the HTTP bind fails, the HTTPS listener already opened is closed.
 func TestListenV6BothOrNeither(t *testing.T) {
 	free, httpsPort := listenV6Local(t)
 	free.Close()
@@ -83,8 +81,7 @@ func TestListenV6BothOrNeither(t *testing.T) {
 	again.Close()
 }
 
-// retryV6 calls serve only once the pair can be bound, which is what gates the
-// AAAA answer (DESIGN.md "Architecture").
+// serve, which enables AAAA, is called only once the pair can be bound.
 func TestRetryV6ServesOnlyAfterBind(t *testing.T) {
 	busy, httpsPort := listenV6Local(t)
 	free, httpPort := listenV6Local(t)

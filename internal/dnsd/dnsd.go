@@ -1,11 +1,8 @@
 // Package dnsd provides a DNS server that resolves everything under the
 // configured domain to loopback.
 //
-// Answers are always 127.0.0.1 / ::1; no external IP is ever returned. AAAA is
-// answered only after SetIPv6(true), which the daemon calls once the proxy
-// listens on ::1; otherwise an ::1 answer would send IPv6-preferring clients to
-// whatever other process accepts [::1]:443. Queries outside the configured
-// domain are REFUSED (DESIGN.md "Security", DNS row).
+// Answers are always 127.0.0.1 / ::1; no external IP is ever returned. Queries
+// outside the configured domain are REFUSED (DESIGN.md "Security", DNS row).
 // Zone transfers, recursion and upstream forwarding are not implemented.
 package dnsd
 
@@ -41,13 +38,11 @@ type Server struct {
 	// domain is the lowercased FQDN (for example "localapp.").
 	domain string
 	ttl    uint32
-
-	// ipv6 makes AAAA queries answer ::1. When false they get NODATA.
-	ipv6 atomic.Bool
+	ipv6   atomic.Bool
 }
 
-// SetIPv6 turns the ::1 answer to AAAA queries on or off. It is safe to call
-// while serving. Turn it on only while the proxy listens on ::1.
+// SetIPv6 turns the AAAA answer (::1) on or off. Turn it on only while the
+// proxy listens on ::1; otherwise AAAA is NODATA.
 func (s *Server) SetIPv6(on bool) { s.ipv6.Store(on) }
 
 // New builds a Server that answers for domain and its subdomains.
@@ -95,8 +90,7 @@ func (s *Server) answer(m *dns.Msg, q dns.Question) {
 	case q.Qtype == dns.TypeAAAA && s.ipv6.Load():
 		m.Answer = append(m.Answer, &dns.AAAA{Hdr: hdr(dns.TypeAAAA), AAAA: loopbackV6})
 	default:
-		// Anything else is NODATA (NOERROR with an empty answer). The SOA in
-		// the authority section lets resolvers cache it (RFC 2308).
+		// NODATA. The SOA lets resolvers cache it (RFC 2308).
 		m.Ns = append(m.Ns, &dns.SOA{
 			Hdr:     dns.RR_Header{Name: s.domain, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: s.ttl},
 			Ns:      s.domain,

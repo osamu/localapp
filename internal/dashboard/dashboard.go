@@ -40,9 +40,7 @@ type Options struct {
 	Domain string
 	// Version is the daemon version to display.
 	Version string
-	// Listeners returns the listener map to display. It is called on every
-	// render because the daemon may add the ::1 pair after startup. nil means
-	// no listeners.
+	// Listeners returns the listener map to display.
 	Listeners func() map[string]string
 	// ProbeTimeout is the TCP connect timeout of liveness probes. 0 means the
 	// default.

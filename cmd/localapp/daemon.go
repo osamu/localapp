@@ -27,15 +27,12 @@ import (
 	"github.com/osamu/localapp/internal/registry"
 )
 
-// loopback and loopbackV6 are the only bind addresses. Nothing listens on
-// `0.0.0.0` or `::` (DESIGN.md "Security", listener row).
+// The only bind addresses (DESIGN.md "Security", listener row).
 const (
 	loopback   = "127.0.0.1"
 	loopbackV6 = "::1"
 )
 
-// v6RetryInterval is how often the ::1 pair is retried after it failed to bind
-// at startup.
 const v6RetryInterval = 10 * time.Second
 
 // shutdownTimeout is how long a graceful shutdown is awaited.
@@ -103,11 +100,9 @@ func isTerminal(f *os.File) bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
-// runDaemon opens every listener before serving. If a mandatory listener
-// (control, DNS, IPv4 HTTPS / HTTP) cannot be opened it starts nothing and
-// returns an error (to avoid a partial startup). The ::1 HTTPS / HTTP pair is
-// optional: when it cannot be opened the daemon serves IPv4 only and retries
-// the pair in the background, so https6 / http6 may be absent.
+// runDaemon opens every listener before serving. If one cannot be opened it
+// starts nothing and returns an error (to avoid a partial startup). Only the
+// ::1 pair is optional.
 func runDaemon(cfg config.Config, logger *log.Logger) error {
 	store, err := registry.Open(cfg.RegistryPath())
 	if err != nil {
@@ -157,7 +152,6 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	}
 	opened = append(opened, httpLn)
 
-	// The ::1 pair is optional. AAAA is answered only when it is listening.
 	listeners := &listenerSet{m: cfg.Listeners()}
 	httpsLn6, httpLn6, err := listenV6(cfg.HTTPSPort, cfg.HTTPPort)
 	if err != nil {
@@ -234,9 +228,7 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	run("https", func() error { return serveHTTP(ctx, httpsSrv, httpsLn, true) })
 	run("http", func() error { return serveHTTP(ctx, httpSrv, httpLn, false) })
 
-	// serveV6 starts serving on the ::1 pair. AAAA is enabled last, once both
-	// listeners are being served. An http.Server accepts on several listeners,
-	// so one Shutdown per server still covers both address families.
+	// AAAA is enabled last, once both ::1 listeners are being served.
 	serveV6 := func(httpsLn6, httpLn6 net.Listener) {
 		run("https6", func() error { return serveHTTP(ctx, httpsSrv, httpsLn6, true) })
 		run("http6", func() error { return serveHTTP(ctx, httpSrv, httpLn6, false) })
@@ -260,8 +252,7 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	return <-errs
 }
 
-// listenV6 opens the HTTPS and HTTP listeners on ::1. It returns both or
-// neither, so AAAA answers never point at a half-open pair.
+// listenV6 opens the ::1 pair. It returns both listeners or neither.
 func listenV6(httpsPort, httpPort int) (httpsLn, httpLn net.Listener, err error) {
 	httpsLn, err = net.Listen("tcp6", net.JoinHostPort(loopbackV6, strconv.Itoa(httpsPort)))
 	if err != nil {
@@ -275,9 +266,7 @@ func listenV6(httpsPort, httpPort int) (httpsLn, httpLn net.Listener, err error)
 	return httpsLn, httpLn, nil
 }
 
-// retryV6 retries listenV6 every interval until it succeeds, then hands the
-// pair to serve and returns. It returns without calling serve when ctx is
-// cancelled first.
+// retryV6 retries listenV6 until it succeeds, then hands the pair to serve.
 func retryV6(ctx context.Context, httpsPort, httpPort int, interval time.Duration, serve func(httpsLn, httpLn net.Listener)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -294,8 +283,8 @@ func retryV6(ctx context.Context, httpsPort, httpPort int, interval time.Duratio
 	}
 }
 
-// listenerSet is the listener map reported by GET /v1/status and the
-// dashboard. The ::1 pair may be added after startup, so access is locked.
+// listenerSet is the listener map of status and the dashboard. The ::1 pair
+// may be added after startup.
 type listenerSet struct {
 	mu sync.Mutex
 	m  map[string]string
@@ -307,7 +296,6 @@ func (l *listenerSet) add(name, addr string) {
 	l.m[name] = addr
 }
 
-// snapshot returns a copy that the caller may read without locking.
 func (l *listenerSet) snapshot() map[string]string {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -25,9 +25,7 @@ type Options struct {
 	Domain string
 	// Version is the version reported by GET /v1/status.
 	Version string
-	// Listeners returns the listener map reported by GET /v1/status. It is
-	// called on every request because the daemon may add the ::1 pair after
-	// startup. nil means no listeners.
+	// Listeners returns the listener map reported by GET /v1/status.
 	Listeners func() map[string]string
 	// ProbeTimeout is the TCP connect timeout of liveness probes. 0 means the
 	// default.

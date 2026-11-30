@@ -18,7 +18,6 @@ func start(t *testing.T, domain string) string {
 	return addr
 }
 
-// startServer is start that also returns the server.
 func startServer(t *testing.T, domain string) (*Server, string) {
 	t.Helper()
 	s, err := New(domain)
@@ -101,9 +100,8 @@ func TestAnswersLoopback(t *testing.T) {
 	}
 }
 
-// TestAnswersAAAAOnlyWithIPv6 checks that AAAA is answered with ::1 once IPv6
-// is enabled, and returns to NODATA when it is disabled again. The default
-// (NODATA) is covered by TestNoDataForOtherTypes.
+// TestAnswersAAAAOnlyWithIPv6 checks that AAAA is answered with ::1 only
+// while IPv6 is enabled.
 func TestAnswersAAAAOnlyWithIPv6(t *testing.T) {
 	srv, addr := startServer(t, testDomain)
 	srv.SetIPv6(true)
@@ -174,9 +172,7 @@ func TestRefusedOutsideDomain(t *testing.T) {
 }
 
 // TestNoDataForOtherTypes checks that types other than A in the target domain
-// yield NOERROR with an empty answer (NODATA) and an SOA in the authority
-// section. AAAA is included: until SetIPv6(true) no ::1 listener is assumed,
-// so ::1 must not be answered.
+// yield NODATA with an SOA in the authority section. AAAA is NODATA by default.
 func TestNoDataForOtherTypes(t *testing.T) {
 	addr := start(t, testDomain)
 
