@@ -67,7 +67,7 @@ daemon), so the design keeps the blast radius small:
 
 - The root CA carries a **critical X.509 Name Constraints** extension limited
   to your dev domain. Even a leaked CA key cannot MITM any real website.
-- All listeners bind to `127.0.0.1` only.
+- All listeners bind to loopback only (`127.0.0.1` and, when available, `::1`).
 - Mutating APIs live on a `0600` Unix socket. The dashboard exposes only
   confirmed mapping deletion, protected by a per-daemon CSRF token.
 - `sudo localapp uninstall` removes everything, including the CA trust.

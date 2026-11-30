@@ -1,8 +1,11 @@
 // Package dnsd provides a DNS server that resolves everything under the
 // configured domain to loopback.
 //
-// Answers are always 127.0.0.1 / ::1; no external IP is ever returned. Queries
-// outside the configured domain are REFUSED (DESIGN.md "Security", DNS row).
+// Answers are always 127.0.0.1 / ::1; no external IP is ever returned. AAAA is
+// answered only when Server.IPv6 is set, which the daemon does once the proxy
+// listens on ::1; otherwise an ::1 answer would send IPv6-preferring clients to
+// whatever other process accepts [::1]:443. Queries outside the configured
+// domain are REFUSED (DESIGN.md "Security", DNS row).
 // Zone transfers, recursion and upstream forwarding are not implemented.
 package dnsd
 
@@ -37,6 +40,10 @@ type Server struct {
 	// domain is the lowercased FQDN (for example "localapp.").
 	domain string
 	ttl    uint32
+
+	// IPv6 makes AAAA queries answer ::1. When false they get NODATA. Set it
+	// before Serve, and only when the proxy listens on ::1.
+	IPv6 bool
 }
 
 // New builds a Server that answers for domain and its subdomains.
@@ -78,13 +85,13 @@ func (s *Server) answer(m *dns.Msg, q dns.Question) {
 	hdr := func(rrtype uint16) dns.RR_Header {
 		return dns.RR_Header{Name: q.Name, Rrtype: rrtype, Class: dns.ClassINET, Ttl: s.ttl}
 	}
-	switch q.Qtype {
-	case dns.TypeA:
+	switch {
+	case q.Qtype == dns.TypeA:
 		m.Answer = append(m.Answer, &dns.A{Hdr: hdr(dns.TypeA), A: loopbackV4})
-	case dns.TypeAAAA:
+	case q.Qtype == dns.TypeAAAA && s.IPv6:
 		m.Answer = append(m.Answer, &dns.AAAA{Hdr: hdr(dns.TypeAAAA), AAAA: loopbackV6})
 	}
-	// Anything other than A / AAAA is NODATA (NOERROR with an empty answer).
+	// Anything else is NODATA (NOERROR with an empty answer).
 }
 
 // match reports whether the name is the apex of the configured domain or one of

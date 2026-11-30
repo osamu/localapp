@@ -26,9 +26,12 @@ import (
 	"github.com/osamu/localapp/internal/registry"
 )
 
-// loopback is the bind address of every listener. Nothing listens on
-// `0.0.0.0` (DESIGN.md "Security", listener row).
-const loopback = "127.0.0.1"
+// loopback and loopbackV6 are the only bind addresses. Nothing listens on
+// `0.0.0.0` or `::` (DESIGN.md "Security", listener row).
+const (
+	loopback   = "127.0.0.1"
+	loopbackV6 = "::1"
+)
 
 // shutdownTimeout is how long a graceful shutdown is awaited.
 const shutdownTimeout = 5 * time.Second
@@ -146,6 +149,18 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	}
 	opened = append(opened, httpLn)
 
+	// The ::1 pair is optional. AAAA is answered only when it is listening.
+	listeners := cfg.Listeners()
+	httpsLn6, httpLn6, err := listenV6(cfg.HTTPSPort, cfg.HTTPPort)
+	if err != nil {
+		logger.Printf("warning: IPv6 loopback listeners are unavailable, serving IPv4 only: %v", err)
+	} else {
+		opened = append(opened, httpsLn6, httpLn6)
+		dnsSrv.IPv6 = true
+		listeners["https6"] = httpsLn6.Addr().String()
+		listeners["http6"] = httpLn6.Addr().String()
+	}
+
 	defer os.Remove(cfg.SocketPath)
 
 	// Hand the socket and the log to the installing user (whoever ran
@@ -158,7 +173,7 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 		Logs:      logs,
 		Domain:    cfg.Domain,
 		Version:   config.Version,
-		Listeners: cfg.Listeners(),
+		Listeners: listeners,
 	})
 	px := proxy.New(store, proxy.Options{
 		Domain:    cfg.Domain,
@@ -169,7 +184,7 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 		Logs:      logs,
 		Domain:    cfg.Domain,
 		Version:   config.Version,
-		Listeners: cfg.Listeners(),
+		Listeners: listeners,
 		StartedAt: time.Now(),
 	})
 	// No timeout is set: the first compile of a dev server can take tens of
@@ -195,11 +210,14 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	logger.Printf("localapp %s started (domain=%s apps=%d services=%d)", config.Version, cfg.Domain, apps, services)
 	logger.Printf("listener dns=%s https=%s http=%s control=%s",
 		dnsLn.Addr(), httpsLn.Addr(), httpLn.Addr(), cfg.SocketPath)
+	if httpsLn6 != nil {
+		logger.Printf("listener https6=%s http6=%s", httpsLn6.Addr(), httpLn6.Addr())
+	}
 	logger.Printf("root CA: %s", rootCA.CertPath())
 
 	// --- serve ---
 	var wg sync.WaitGroup
-	errs := make(chan error, 4)
+	errs := make(chan error, 6)
 	run := func(name string, fn func() error) {
 		wg.Add(1)
 		go func() {
@@ -215,10 +233,31 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	run("dns", func() error { return dnsSrv.Serve(ctx, dnsLn) })
 	run("https", func() error { return serveHTTP(ctx, httpsSrv, httpsLn, true) })
 	run("http", func() error { return serveHTTP(ctx, httpSrv, httpLn, false) })
+	if httpsLn6 != nil {
+		// An http.Server accepts on several listeners, so one Shutdown per
+		// server still covers both address families.
+		run("https6", func() error { return serveHTTP(ctx, httpsSrv, httpsLn6, true) })
+		run("http6", func() error { return serveHTTP(ctx, httpSrv, httpLn6, false) })
+	}
 
 	wg.Wait()
 	close(errs)
 	return <-errs
+}
+
+// listenV6 opens the HTTPS and HTTP listeners on ::1. It returns both or
+// neither, so AAAA answers never point at a half-open pair.
+func listenV6(httpsPort, httpPort int) (httpsLn, httpLn net.Listener, err error) {
+	httpsLn, err = net.Listen("tcp6", net.JoinHostPort(loopbackV6, strconv.Itoa(httpsPort)))
+	if err != nil {
+		return nil, nil, err
+	}
+	httpLn, err = net.Listen("tcp6", net.JoinHostPort(loopbackV6, strconv.Itoa(httpPort)))
+	if err != nil {
+		httpsLn.Close()
+		return nil, nil, err
+	}
+	return httpsLn, httpLn, nil
 }
 
 // serveHTTP runs srv on ln and shuts it down gracefully when ctx is cancelled.

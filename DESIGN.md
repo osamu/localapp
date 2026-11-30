@@ -52,12 +52,21 @@ CLI / agent / curl ─(3) HTTP+JSON ──▶ control.sock ──▶ registry up
 
 | Listener | Address | Purpose |
 |---|---|---|
-| DNS (UDP/TCP) | `127.0.0.1:15353` | wildcard answer `*.<domain>` → `127.0.0.1` |
-| HTTP | `127.0.0.1:80` | 301 redirect to HTTPS |
-| HTTPS | `127.0.0.1:443` | reverse proxy + dashboard |
+| DNS (UDP/TCP) | `127.0.0.1:15353` | wildcard answer `*.<domain>` → `127.0.0.1` (A), `::1` (AAAA, see below) |
+| HTTP | `127.0.0.1:80`, `[::1]:80` | 301 redirect to HTTPS |
+| HTTPS | `127.0.0.1:443`, `[::1]:443` | reverse proxy + dashboard |
 | Control Plane API | `<state>/control.sock` | HTTP+JSON |
 
-All listeners bind to `127.0.0.1`; never `0.0.0.0` (see Security).
+All listeners bind to loopback addresses (`127.0.0.1`, `::1`); never `0.0.0.0`
+or `::` (see Security).
+
+The IPv6 listeners are optional and are opened as a pair. If either
+`[::1]` bind fails (IPv6 disabled, or the port is held exclusively by another
+process), the daemon logs a warning and runs IPv4-only. AAAA queries are
+answered with `::1` only while the IPv6 pair is listening; otherwise they get
+NODATA. An AAAA answer without a listener would send IPv6-preferring clients
+to whatever other process accepts `[::1]:443` (for example one bound to
+`[::]:443`). `GET /v1/status` reports the pair as `http6` / `https6`.
 
 ## Decisions
 
@@ -276,13 +285,13 @@ other users on a multi-user machine. Trusted: same-user processes
 | Area | Threat | Mitigation |
 |---|---|---|
 | CA key | leak → arbitrary MITM | critical Name Constraints on the CA itself; key `0600` root; code-level issuance guard |
-| Listeners | LAN hosts reaching localhost-only dev servers through the proxy | everything binds `127.0.0.1` |
+| Listeners | LAN hosts reaching localhost-only dev servers through the proxy | everything binds loopback only (`127.0.0.1`, `::1`) |
 | SNI | crafted SNI → path traversal via cert-cache filenames | validate before use; reject at handshake |
 | Control plane | CSRF from the browser | general mutating endpoints exist only on the Unix socket; the dashboard exposes only service deletion, behind a confirmation page and a per-daemon CSRF token |
 | Registered values | XSS in error pages / dashboard | server-side name validation + `html/template` escaping |
 | root daemon (macOS) | parsing network input as root | deps limited to stdlib + `miekg/dns`; non-root via launchd socket activation is a future option; Linux runs non-root via `CAP_NET_BIND_SERVICE` |
 | install/uninstall | root writes | fixed paths only, no user input in paths; uninstall removes everything incl. trust |
-| DNS | rebinding involvement | answers are always `127.0.0.1`/`::1`; out-of-domain queries get REFUSED |
+| DNS | rebinding involvement | answers are always `127.0.0.1` / `::1`; AAAA is answered only while the `::1` listeners are up (NODATA otherwise); out-of-domain queries get REFUSED |
 
 App isolation: browsers treat an unknown TLD's first label as a public
 suffix, so `app1.localapp` and `app2.localapp` are different sites and a

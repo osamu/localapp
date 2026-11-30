@@ -54,8 +54,8 @@ func question(name string, qtype uint16) dns.Question {
 	return dns.Question{Name: name, Qtype: qtype, Qclass: dns.ClassINET}
 }
 
-// TestAnswersLoopback checks that A and AAAA queries for the apex, a subdomain
-// and nested subdomains are answered with loopback addresses.
+// TestAnswersLoopback checks that A queries for the apex, a subdomain and
+// nested subdomains are answered with the loopback address.
 func TestAnswersLoopback(t *testing.T) {
 	addr := start(t, testDomain)
 
@@ -92,22 +92,24 @@ func TestAnswersLoopback(t *testing.T) {
 			})
 		}
 	}
+}
 
-	for _, name := range names {
-		t.Run("AAAA/"+name, func(t *testing.T) {
-			resp := exchange(t, addr, "udp", question(name, dns.TypeAAAA))
-			assertRcode(t, resp, dns.RcodeSuccess)
-			if len(resp.Answer) != 1 {
-				t.Fatalf("answer count = %d, want 1", len(resp.Answer))
-			}
-			aaaa, ok := resp.Answer[0].(*dns.AAAA)
-			if !ok {
-				t.Fatalf("answer type = %T, want *dns.AAAA", resp.Answer[0])
-			}
-			if !aaaa.AAAA.Equal(net.IPv6loopback) {
-				t.Errorf("AAAA = %v, want ::1", aaaa.AAAA)
-			}
-		})
+// TestAnswersAAAAOnlyWithIPv6 checks that AAAA is answered with ::1 once IPv6
+// is enabled. The default (NODATA) is covered by TestNoDataForOtherTypes.
+func TestAnswersAAAAOnlyWithIPv6(t *testing.T) {
+	srv, err := New(testDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.IPv6 = true
+	m := new(dns.Msg)
+	srv.answer(m, question("app1.localapp.", dns.TypeAAAA))
+	if len(m.Answer) != 1 {
+		t.Fatalf("answer count = %d, want 1", len(m.Answer))
+	}
+	aaaa, ok := m.Answer[0].(*dns.AAAA)
+	if !ok || !aaaa.AAAA.Equal(net.IPv6loopback) {
+		t.Errorf("answer = %v, want AAAA ::1", m.Answer[0])
 	}
 }
 
@@ -155,12 +157,13 @@ func TestRefusedOutsideDomain(t *testing.T) {
 	}
 }
 
-// TestNoDataForOtherTypes checks that types other than A/AAAA in the target
-// domain yield NOERROR with an empty answer (NODATA).
+// TestNoDataForOtherTypes checks that types other than A in the target domain
+// yield NOERROR with an empty answer (NODATA). AAAA is included: without
+// Server.IPv6 no ::1 listener is assumed, so ::1 must not be answered.
 func TestNoDataForOtherTypes(t *testing.T) {
 	addr := start(t, testDomain)
 
-	types := []uint16{dns.TypeMX, dns.TypeTXT, dns.TypeSOA, dns.TypeNS, dns.TypeCNAME, dns.TypeSRV, dns.TypeANY}
+	types := []uint16{dns.TypeAAAA, dns.TypeMX, dns.TypeTXT, dns.TypeSOA, dns.TypeNS, dns.TypeCNAME, dns.TypeSRV, dns.TypeANY}
 	for _, qtype := range types {
 		t.Run(dns.TypeToString[qtype], func(t *testing.T) {
 			resp := exchange(t, addr, "udp", question("app1.localapp.", qtype))
