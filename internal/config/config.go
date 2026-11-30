@@ -87,7 +87,10 @@ func (c Config) CADir() string { return filepath.Join(c.StateDir, "ca") }
 // CertsDir returns the directory of the leaf certificate cache.
 func (c Config) CertsDir() string { return filepath.Join(c.StateDir, "certs") }
 
-// Listeners builds the listener map returned by GET /v1/status.
+// Listeners builds the map of the listeners that are always open, derived from
+// the configuration alone. GET /v1/status and the dashboard report this map
+// plus the optional ::1 pair (http6 / https6) that the daemon adds while it is
+// listening.
 func (c Config) Listeners() map[string]string {
 	return map[string]string{
 		"dns":   "127.0.0.1:" + strconv.Itoa(c.DNSPort),

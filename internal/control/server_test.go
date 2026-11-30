@@ -23,9 +23,11 @@ func newTestServer(t *testing.T) (*Server, *registry.Store) {
 		t.Fatal(err)
 	}
 	srv := NewServer(store, Options{
-		Domain:    "localapp",
-		Version:   "0.1.0",
-		Listeners: map[string]string{"dns": "127.0.0.1:15353", "http": "127.0.0.1:80", "https": "127.0.0.1:443"},
+		Domain:  "localapp",
+		Version: "0.1.0",
+		Listeners: func() map[string]string {
+			return map[string]string{"dns": "127.0.0.1:15353", "http": "127.0.0.1:80", "https": "127.0.0.1:443"}
+		},
 	})
 	return srv, store
 }

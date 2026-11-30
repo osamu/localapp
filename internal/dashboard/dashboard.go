@@ -40,9 +40,10 @@ type Options struct {
 	Domain string
 	// Version is the daemon version to display.
 	Version string
-	// Listeners is the listener map to display (the value of
-	// config.Listeners()).
-	Listeners map[string]string
+	// Listeners returns the listener map to display. It is called on every
+	// render because the daemon may add the ::1 pair after startup. nil means
+	// no listeners.
+	Listeners func() map[string]string
 	// ProbeTimeout is the TCP connect timeout of liveness probes. 0 means the
 	// default.
 	ProbeTimeout time.Duration
@@ -55,7 +56,7 @@ type Handler struct {
 	store     Store
 	domain    string
 	version   string
-	listeners map[string]string
+	listeners func() map[string]string
 	probeTO   time.Duration
 	csrfToken string
 }
@@ -70,6 +71,9 @@ func New(store Store, opts Options) *Handler {
 		listeners: opts.Listeners,
 		probeTO:   opts.ProbeTimeout,
 		csrfToken: newCSRFToken(),
+	}
+	if h.listeners == nil {
+		h.listeners = func() map[string]string { return nil }
 	}
 	if h.domain == "" {
 		h.domain = "localapp"
@@ -247,7 +251,7 @@ func (h *Handler) data() pageData {
 	d := pageData{
 		Domain:    h.domain,
 		Version:   h.version,
-		Listeners: listenerViews(h.listeners),
+		Listeners: listenerViews(h.listeners()),
 		Apps:      make([]appView, 0, len(apps)),
 	}
 

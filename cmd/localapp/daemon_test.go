@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // The HTTP listener redirects to HTTPS with a 301, keeping the Host. When the
@@ -41,5 +45,69 @@ func TestRedirectHandler(t *testing.T) {
 				t.Errorf("Location = %q, want %q", got, tt.wantLoc)
 			}
 		})
+	}
+}
+
+// listenV6Local opens a listener on an ephemeral ::1 port and returns it with
+// its port. The test is skipped when IPv6 loopback is unavailable.
+func listenV6Local(t *testing.T) (net.Listener, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback is unavailable: %v", err)
+	}
+	return ln, ln.Addr().(*net.TCPAddr).Port
+}
+
+// listenV6 returns both listeners or neither: when the HTTP bind fails, the
+// HTTPS listener it already opened is closed again.
+func TestListenV6BothOrNeither(t *testing.T) {
+	free, httpsPort := listenV6Local(t)
+	free.Close()
+	busy, httpPort := listenV6Local(t)
+	defer busy.Close()
+
+	httpsLn, httpLn, err := listenV6(httpsPort, httpPort)
+	if err == nil {
+		httpsLn.Close()
+		httpLn.Close()
+		t.Fatal("listenV6 succeeded although the HTTP port is occupied")
+	}
+	if httpsLn != nil || httpLn != nil {
+		t.Errorf("listeners = %v, %v, want nil on failure", httpsLn, httpLn)
+	}
+	again, err := net.Listen("tcp6", net.JoinHostPort(loopbackV6, strconv.Itoa(httpsPort)))
+	if err != nil {
+		t.Fatalf("the HTTPS port was left open after the failure: %v", err)
+	}
+	again.Close()
+}
+
+// retryV6 calls serve only once the pair can be bound, which is what gates the
+// AAAA answer (DESIGN.md "Architecture").
+func TestRetryV6ServesOnlyAfterBind(t *testing.T) {
+	busy, httpsPort := listenV6Local(t)
+	free, httpPort := listenV6Local(t)
+	free.Close()
+
+	served := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go retryV6(ctx, httpsPort, httpPort, 20*time.Millisecond, func(httpsLn, httpLn net.Listener) {
+		httpsLn.Close()
+		httpLn.Close()
+		close(served)
+	})
+
+	select {
+	case <-served:
+		t.Fatal("serve was called while the HTTPS port was occupied")
+	case <-time.After(100 * time.Millisecond):
+	}
+	busy.Close()
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve was not called after the port became free")
 	}
 }

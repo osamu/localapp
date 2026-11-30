@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -32,6 +33,10 @@ const (
 	loopback   = "127.0.0.1"
 	loopbackV6 = "::1"
 )
+
+// v6RetryInterval is how often the ::1 pair is retried after it failed to bind
+// at startup.
+const v6RetryInterval = 10 * time.Second
 
 // shutdownTimeout is how long a graceful shutdown is awaited.
 const shutdownTimeout = 5 * time.Second
@@ -98,8 +103,11 @@ func isTerminal(f *os.File) bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
-// runDaemon opens every listener before serving. If even one cannot be opened
-// it starts nothing and returns an error (to avoid a partial startup).
+// runDaemon opens every listener before serving. If a mandatory listener
+// (control, DNS, IPv4 HTTPS / HTTP) cannot be opened it starts nothing and
+// returns an error (to avoid a partial startup). The ::1 HTTPS / HTTP pair is
+// optional: when it cannot be opened the daemon serves IPv4 only and retries
+// the pair in the background, so https6 / http6 may be absent.
 func runDaemon(cfg config.Config, logger *log.Logger) error {
 	store, err := registry.Open(cfg.RegistryPath())
 	if err != nil {
@@ -150,15 +158,10 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	opened = append(opened, httpLn)
 
 	// The ::1 pair is optional. AAAA is answered only when it is listening.
-	listeners := cfg.Listeners()
+	listeners := &listenerSet{m: cfg.Listeners()}
 	httpsLn6, httpLn6, err := listenV6(cfg.HTTPSPort, cfg.HTTPPort)
 	if err != nil {
-		logger.Printf("warning: IPv6 loopback listeners are unavailable, serving IPv4 only: %v", err)
-	} else {
-		opened = append(opened, httpsLn6, httpLn6)
-		dnsSrv.IPv6 = true
-		listeners["https6"] = httpsLn6.Addr().String()
-		listeners["http6"] = httpLn6.Addr().String()
+		logger.Printf("warning: IPv6 loopback listeners are unavailable, serving IPv4 only and retrying every %s: %v", v6RetryInterval, err)
 	}
 
 	defer os.Remove(cfg.SocketPath)
@@ -173,7 +176,7 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 		Logs:      logs,
 		Domain:    cfg.Domain,
 		Version:   config.Version,
-		Listeners: listeners,
+		Listeners: listeners.snapshot,
 	})
 	px := proxy.New(store, proxy.Options{
 		Domain:    cfg.Domain,
@@ -184,7 +187,7 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 		Logs:      logs,
 		Domain:    cfg.Domain,
 		Version:   config.Version,
-		Listeners: listeners,
+		Listeners: listeners.snapshot,
 		StartedAt: time.Now(),
 	})
 	// No timeout is set: the first compile of a dev server can take tens of
@@ -210,9 +213,6 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	logger.Printf("localapp %s started (domain=%s apps=%d services=%d)", config.Version, cfg.Domain, apps, services)
 	logger.Printf("listener dns=%s https=%s http=%s control=%s",
 		dnsLn.Addr(), httpsLn.Addr(), httpLn.Addr(), cfg.SocketPath)
-	if httpsLn6 != nil {
-		logger.Printf("listener https6=%s http6=%s", httpsLn6.Addr(), httpLn6.Addr())
-	}
 	logger.Printf("root CA: %s", rootCA.CertPath())
 
 	// --- serve ---
@@ -233,11 +233,26 @@ func runDaemon(cfg config.Config, logger *log.Logger) error {
 	run("dns", func() error { return dnsSrv.Serve(ctx, dnsLn) })
 	run("https", func() error { return serveHTTP(ctx, httpsSrv, httpsLn, true) })
 	run("http", func() error { return serveHTTP(ctx, httpSrv, httpLn, false) })
-	if httpsLn6 != nil {
-		// An http.Server accepts on several listeners, so one Shutdown per
-		// server still covers both address families.
+
+	// serveV6 starts serving on the ::1 pair. AAAA is enabled last, once both
+	// listeners are being served. An http.Server accepts on several listeners,
+	// so one Shutdown per server still covers both address families.
+	serveV6 := func(httpsLn6, httpLn6 net.Listener) {
 		run("https6", func() error { return serveHTTP(ctx, httpsSrv, httpsLn6, true) })
 		run("http6", func() error { return serveHTTP(ctx, httpSrv, httpLn6, false) })
+		listeners.add("https6", httpsLn6.Addr().String())
+		listeners.add("http6", httpLn6.Addr().String())
+		dnsSrv.SetIPv6(true)
+		logger.Printf("listener https6=%s http6=%s", httpsLn6.Addr(), httpLn6.Addr())
+	}
+	if httpsLn6 != nil {
+		serveV6(httpsLn6, httpLn6)
+	} else {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			retryV6(ctx, cfg.HTTPSPort, cfg.HTTPPort, v6RetryInterval, serveV6)
+		}()
 	}
 
 	wg.Wait()
@@ -258,6 +273,45 @@ func listenV6(httpsPort, httpPort int) (httpsLn, httpLn net.Listener, err error)
 		return nil, nil, err
 	}
 	return httpsLn, httpLn, nil
+}
+
+// retryV6 retries listenV6 every interval until it succeeds, then hands the
+// pair to serve and returns. It returns without calling serve when ctx is
+// cancelled first.
+func retryV6(ctx context.Context, httpsPort, httpPort int, interval time.Duration, serve func(httpsLn, httpLn net.Listener)) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if httpsLn, httpLn, err := listenV6(httpsPort, httpPort); err == nil {
+			serve(httpsLn, httpLn)
+			return
+		}
+	}
+}
+
+// listenerSet is the listener map reported by GET /v1/status and the
+// dashboard. The ::1 pair may be added after startup, so access is locked.
+type listenerSet struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func (l *listenerSet) add(name, addr string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.m[name] = addr
+}
+
+// snapshot returns a copy that the caller may read without locking.
+func (l *listenerSet) snapshot() map[string]string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return maps.Clone(l.m)
 }
 
 // serveHTTP runs srv on ln and shuts it down gracefully when ctx is cancelled.

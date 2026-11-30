@@ -83,7 +83,7 @@ One binary, one daemon, three loopback listeners — DNS, proxy, and a control s
           │                                                             │
  browser ─┤ ① "myapp.localapp?" ▶ /etc/resolver/localapp               │
           │                        └▶ 127.0.0.1:15353 (DNS)             │
-          │                            always answers: 127.0.0.1        │
+          │                            always answers: 127.0.0.1 / ::1  │
           │                                                             │
           ├ ② https://myapp.localapp ▶ 127.0.0.1:443 (proxy)           │
           │      ▲                       ├ ③ mints a cert for the SNI  │
@@ -98,9 +98,10 @@ One binary, one daemon, three loopback listeners — DNS, proxy, and a control s
 1. **Name resolution** — `install` drops a single file, `/etc/resolver/<domain>`,
    telling macOS to send DNS queries for `*.<domain>` (and nothing else) to a
    tiny local DNS server. That server has one answer for every name:
-   `127.0.0.1`. Adding an app never touches DNS again.
+   loopback (`127.0.0.1`, plus `::1` when the proxy listens on it). Adding an
+   app never touches DNS again.
 
-2. **Routing** — the browser connects to the proxy on `127.0.0.1:443`. The
+2. **Routing** — the browser connects to the proxy on loopback port 443. The
    proxy reads the hostname, looks the app up in the registry, and forwards to
    `localhost:<port>` — preserving WebSockets (HMR), streaming, and the `Host`
    header. Path mounts (`/api/*`) land on the same origin, so CORS never

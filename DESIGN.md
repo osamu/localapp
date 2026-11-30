@@ -43,7 +43,7 @@ One Go binary `localapp` acts as both daemon and CLI.
 
 ```
 browser ──(1) resolve app1.localapp ──▶ OS resolver config (platform layer)
-                                         └─▶ 127.0.0.1:15353 (DNS) — always answers 127.0.0.1
+                                         └─▶ 127.0.0.1:15353 (DNS) — always answers 127.0.0.1 / ::1
         ──(2) https://app1.localapp ──▶ 127.0.0.1:443 (proxy)
                                          ├─ issues cert on demand from SNI
                                          └─ forwards per registry → localhost:5173
@@ -61,10 +61,12 @@ All listeners bind to loopback addresses (`127.0.0.1`, `::1`); never `0.0.0.0`
 or `::` (see Security).
 
 The IPv6 listeners are optional and are opened as a pair. If either
-`[::1]` bind fails (IPv6 disabled, or the port is held exclusively by another
-process), the daemon logs a warning and runs IPv4-only. AAAA queries are
-answered with `::1` only while the IPv6 pair is listening; otherwise they get
-NODATA. An AAAA answer without a listener would send IPv6-preferring clients
+`[::1]` bind fails at startup (IPv6 disabled, `::1` not yet assigned, or the
+port is held exclusively by another process), the daemon logs a warning, runs
+IPv4-only, and retries the pair every 10 seconds until it binds. AAAA queries
+are answered with `::1` only while the IPv6 pair is listening; otherwise they
+get NODATA. NODATA replies carry a synthetic SOA in the authority section so
+that resolvers can cache them for the answer TTL (RFC 2308). An AAAA answer without a listener would send IPv6-preferring clients
 to whatever other process accepts `[::1]:443` (for example one bound to
 `[::]:443`). `GET /v1/status` reports the pair as `http6` / `https6`.
 
@@ -273,7 +275,9 @@ Dev servers are unusual upstreams:
 - `FlushInterval: -1` for SSE/streaming
 - Preserve the original `Host` header
 - Always set `X-Forwarded-Proto: https` (apps generate `http://` URLs without
-  it), plus `X-Forwarded-For` / `X-Forwarded-Host`
+  it), plus `X-Forwarded-For` / `X-Forwarded-Host`. `X-Forwarded-For` is the
+  loopback address the client connected from: `127.0.0.1` or `::1`. Backends
+  that allowlist loopback must accept both
 - No response timeout — first compiles can take tens of seconds
 
 ## Security

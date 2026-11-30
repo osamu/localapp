@@ -60,7 +60,7 @@ sudo localapp install --domain dev.test     # ドメインを指定する場合
           │                                                             │
  browser ─┤ ① "myapp.localapp?" ▶ /etc/resolver/localapp               │
           │                        └▶ 127.0.0.1:15353 (DNS)             │
-          │                            always answers: 127.0.0.1        │
+          │                            always answers: 127.0.0.1 / ::1  │
           │                                                             │
           ├ ② https://myapp.localapp ▶ 127.0.0.1:443 (proxy)           │
           │      ▲                       ├ ③ mints a cert for the SNI  │
@@ -74,9 +74,9 @@ sudo localapp install --domain dev.test     # ドメインを指定する場合
 
 1. **名前解決** — `install` は `/etc/resolver/<ドメイン>` という 1 ファイルを置くだけ。
    macOS は `*.<ドメイン>` の DNS クエリ（それ以外は対象外）をローカル DNS サーバーへ送り、
-   この DNS はどんな名前にも `127.0.0.1` を返す。アプリを追加しても DNS には二度と触らない。
+   この DNS はどんな名前にもループバック（`127.0.0.1`。プロキシが `::1` で待ち受けている間は `::1` も）を返す。アプリを追加しても DNS には二度と触らない。
 
-2. **ルーティング** — ブラウザは `127.0.0.1:443` のプロキシへ接続する。プロキシはホスト名から
+2. **ルーティング** — ブラウザはループバックの 443 番ポートで待ち受けるプロキシへ接続する。プロキシはホスト名から
    registry を引き、`localhost:<port>` へ転送する。WebSocket（HMR）・ストリーミング・`Host`
    ヘッダは透過。パスマウント（`/api/*`）は同一オリジンになるため CORS は登場しない。
 

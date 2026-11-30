@@ -31,7 +31,7 @@ func startDaemon(t *testing.T) (*Client, string) {
 	srv := NewServer(store, Options{
 		Domain:    "localapp",
 		Version:   "0.1.0",
-		Listeners: map[string]string{"dns": "127.0.0.1:15353"},
+		Listeners: func() map[string]string { return map[string]string{"dns": "127.0.0.1:15353"} },
 	})
 	ln, err := Listen(socketPath)
 	if err != nil {

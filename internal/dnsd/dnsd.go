@@ -2,7 +2,7 @@
 // configured domain to loopback.
 //
 // Answers are always 127.0.0.1 / ::1; no external IP is ever returned. AAAA is
-// answered only when Server.IPv6 is set, which the daemon does once the proxy
+// answered only after SetIPv6(true), which the daemon calls once the proxy
 // listens on ::1; otherwise an ::1 answer would send IPv6-preferring clients to
 // whatever other process accepts [::1]:443. Queries outside the configured
 // domain are REFUSED (DESIGN.md "Security", DNS row).
@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -41,10 +42,13 @@ type Server struct {
 	domain string
 	ttl    uint32
 
-	// IPv6 makes AAAA queries answer ::1. When false they get NODATA. Set it
-	// before Serve, and only when the proxy listens on ::1.
-	IPv6 bool
+	// ipv6 makes AAAA queries answer ::1. When false they get NODATA.
+	ipv6 atomic.Bool
 }
+
+// SetIPv6 turns the ::1 answer to AAAA queries on or off. It is safe to call
+// while serving. Turn it on only while the proxy listens on ::1.
+func (s *Server) SetIPv6(on bool) { s.ipv6.Store(on) }
 
 // New builds a Server that answers for domain and its subdomains.
 // An empty string or a value violating the label format is an error (so that a
@@ -88,10 +92,22 @@ func (s *Server) answer(m *dns.Msg, q dns.Question) {
 	switch {
 	case q.Qtype == dns.TypeA:
 		m.Answer = append(m.Answer, &dns.A{Hdr: hdr(dns.TypeA), A: loopbackV4})
-	case q.Qtype == dns.TypeAAAA && s.IPv6:
+	case q.Qtype == dns.TypeAAAA && s.ipv6.Load():
 		m.Answer = append(m.Answer, &dns.AAAA{Hdr: hdr(dns.TypeAAAA), AAAA: loopbackV6})
+	default:
+		// Anything else is NODATA (NOERROR with an empty answer). The SOA in
+		// the authority section lets resolvers cache it (RFC 2308).
+		m.Ns = append(m.Ns, &dns.SOA{
+			Hdr:     dns.RR_Header{Name: s.domain, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: s.ttl},
+			Ns:      s.domain,
+			Mbox:    "hostmaster." + s.domain,
+			Serial:  1,
+			Refresh: 3600,
+			Retry:   600,
+			Expire:  86400,
+			Minttl:  s.ttl,
+		})
 	}
-	// Anything else is NODATA (NOERROR with an empty answer).
 }
 
 // match reports whether the name is the apex of the configured domain or one of

@@ -14,6 +14,13 @@ const testDomain = "localapp"
 // start runs a server on an ephemeral port and returns its listening address.
 func start(t *testing.T, domain string) string {
 	t.Helper()
+	_, addr := startServer(t, domain)
+	return addr
+}
+
+// startServer is start that also returns the server.
+func startServer(t *testing.T, domain string) (*Server, string) {
+	t.Helper()
 	s, err := New(domain)
 	if err != nil {
 		t.Fatalf("New(%q): %v", domain, err)
@@ -31,7 +38,7 @@ func start(t *testing.T, domain string) string {
 			t.Errorf("Serve: %v", err)
 		}
 	})
-	return l.Addr()
+	return s, l.Addr()
 }
 
 // exchange sends one query and returns the response. proto is "udp" or "tcp".
@@ -95,21 +102,30 @@ func TestAnswersLoopback(t *testing.T) {
 }
 
 // TestAnswersAAAAOnlyWithIPv6 checks that AAAA is answered with ::1 once IPv6
-// is enabled. The default (NODATA) is covered by TestNoDataForOtherTypes.
+// is enabled, and returns to NODATA when it is disabled again. The default
+// (NODATA) is covered by TestNoDataForOtherTypes.
 func TestAnswersAAAAOnlyWithIPv6(t *testing.T) {
-	srv, err := New(testDomain)
-	if err != nil {
-		t.Fatal(err)
+	srv, addr := startServer(t, testDomain)
+	srv.SetIPv6(true)
+
+	for _, name := range []string{"localapp.", "app1.localapp.", "api.app1.localapp."} {
+		t.Run(name, func(t *testing.T) {
+			resp := exchange(t, addr, "udp", question(name, dns.TypeAAAA))
+			assertRcode(t, resp, dns.RcodeSuccess)
+			if len(resp.Answer) != 1 {
+				t.Fatalf("answer count = %d, want 1", len(resp.Answer))
+			}
+			aaaa, ok := resp.Answer[0].(*dns.AAAA)
+			if !ok || !aaaa.AAAA.Equal(net.IPv6loopback) {
+				t.Errorf("answer = %v, want AAAA ::1", resp.Answer[0])
+			}
+		})
 	}
-	srv.IPv6 = true
-	m := new(dns.Msg)
-	srv.answer(m, question("app1.localapp.", dns.TypeAAAA))
-	if len(m.Answer) != 1 {
-		t.Fatalf("answer count = %d, want 1", len(m.Answer))
-	}
-	aaaa, ok := m.Answer[0].(*dns.AAAA)
-	if !ok || !aaaa.AAAA.Equal(net.IPv6loopback) {
-		t.Errorf("answer = %v, want AAAA ::1", m.Answer[0])
+
+	srv.SetIPv6(false)
+	resp := exchange(t, addr, "udp", question("app1.localapp.", dns.TypeAAAA))
+	if len(resp.Answer) != 0 {
+		t.Errorf("answer after SetIPv6(false) = %v, want empty", resp.Answer)
 	}
 }
 
@@ -158,8 +174,9 @@ func TestRefusedOutsideDomain(t *testing.T) {
 }
 
 // TestNoDataForOtherTypes checks that types other than A in the target domain
-// yield NOERROR with an empty answer (NODATA). AAAA is included: without
-// Server.IPv6 no ::1 listener is assumed, so ::1 must not be answered.
+// yield NOERROR with an empty answer (NODATA) and an SOA in the authority
+// section. AAAA is included: until SetIPv6(true) no ::1 listener is assumed,
+// so ::1 must not be answered.
 func TestNoDataForOtherTypes(t *testing.T) {
 	addr := start(t, testDomain)
 
@@ -173,6 +190,9 @@ func TestNoDataForOtherTypes(t *testing.T) {
 			}
 			if !resp.Authoritative {
 				t.Error("the AA bit is not set")
+			}
+			if len(resp.Ns) != 1 || resp.Ns[0].Header().Rrtype != dns.TypeSOA {
+				t.Errorf("authority = %v, want one SOA", resp.Ns)
 			}
 		})
 	}
