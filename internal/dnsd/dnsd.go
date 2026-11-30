@@ -37,6 +37,10 @@ type Server struct {
 	// domain is the lowercased FQDN (for example "localapp.").
 	domain string
 	ttl    uint32
+
+	// IPv6 makes AAAA answer ::1 instead of NODATA. Set it before Serve, and
+	// only when the proxy listens on ::1.
+	IPv6 bool
 }
 
 // New builds a Server that answers for domain and its subdomains.
@@ -78,13 +82,24 @@ func (s *Server) answer(m *dns.Msg, q dns.Question) {
 	hdr := func(rrtype uint16) dns.RR_Header {
 		return dns.RR_Header{Name: q.Name, Rrtype: rrtype, Class: dns.ClassINET, Ttl: s.ttl}
 	}
-	switch q.Qtype {
-	case dns.TypeA:
+	switch {
+	case q.Qtype == dns.TypeA:
 		m.Answer = append(m.Answer, &dns.A{Hdr: hdr(dns.TypeA), A: loopbackV4})
-	case dns.TypeAAAA:
+	case q.Qtype == dns.TypeAAAA && s.IPv6:
 		m.Answer = append(m.Answer, &dns.AAAA{Hdr: hdr(dns.TypeAAAA), AAAA: loopbackV6})
+	default:
+		// NODATA. The SOA lets resolvers cache it (RFC 2308).
+		m.Ns = append(m.Ns, &dns.SOA{
+			Hdr:     dns.RR_Header{Name: s.domain, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: s.ttl},
+			Ns:      s.domain,
+			Mbox:    "hostmaster." + s.domain,
+			Serial:  1,
+			Refresh: 3600,
+			Retry:   600,
+			Expire:  86400,
+			Minttl:  s.ttl,
+		})
 	}
-	// Anything other than A / AAAA is NODATA (NOERROR with an empty answer).
 }
 
 // match reports whether the name is the apex of the configured domain or one of

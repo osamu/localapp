@@ -1,8 +1,10 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 )
 
@@ -42,4 +44,37 @@ func TestRedirectHandler(t *testing.T) {
 			}
 		})
 	}
+}
+
+// listenV6Local listens on an ephemeral ::1 port, or skips without IPv6.
+func listenV6Local(t *testing.T) (net.Listener, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback is unavailable: %v", err)
+	}
+	return ln, ln.Addr().(*net.TCPAddr).Port
+}
+
+// When the HTTP bind fails, the HTTPS listener already opened is closed.
+func TestListenV6BothOrNeither(t *testing.T) {
+	free, httpsPort := listenV6Local(t)
+	free.Close()
+	busy, httpPort := listenV6Local(t)
+	defer busy.Close()
+
+	httpsLn, httpLn, err := listenV6(httpsPort, httpPort)
+	if err == nil {
+		httpsLn.Close()
+		httpLn.Close()
+		t.Fatal("listenV6 succeeded although the HTTP port is occupied")
+	}
+	if httpsLn != nil || httpLn != nil {
+		t.Errorf("listeners = %v, %v, want nil on failure", httpsLn, httpLn)
+	}
+	again, err := net.Listen("tcp6", net.JoinHostPort(loopbackV6, strconv.Itoa(httpsPort)))
+	if err != nil {
+		t.Fatalf("the HTTPS port was left open after the failure: %v", err)
+	}
+	again.Close()
 }

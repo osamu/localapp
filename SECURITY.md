@@ -10,7 +10,9 @@ design seriously.
   Name Constraints extension restricting it to the configured development
   domain (default `localapp`). Even if the CA private key leaks, certificates
   for any other domain will fail browser verification.
-- **Loopback only**: all listeners (DNS, HTTP, HTTPS) bind to `127.0.0.1`.
+- **Loopback only**: all listeners bind to loopback addresses. DNS binds
+  `127.0.0.1`; HTTP and HTTPS bind `127.0.0.1` and, when available, `::1`.
+  AAAA queries are answered with `::1` only while the `::1` listeners are up.
   Nothing is exposed to the network.
 - **Unix-socket control plane**: all general mutating API endpoints exist only
   on a local Unix socket owned by the installing user (`0600`). The dashboard

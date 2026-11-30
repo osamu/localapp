@@ -12,12 +12,13 @@ import (
 const testDomain = "localapp"
 
 // start runs a server on an ephemeral port and returns its listening address.
-func start(t *testing.T, domain string) string {
+func start(t *testing.T, domain string, ipv6 ...bool) string {
 	t.Helper()
 	s, err := New(domain)
 	if err != nil {
 		t.Fatalf("New(%q): %v", domain, err)
 	}
+	s.IPv6 = len(ipv6) > 0 && ipv6[0]
 	l, err := Listen("127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -54,8 +55,8 @@ func question(name string, qtype uint16) dns.Question {
 	return dns.Question{Name: name, Qtype: qtype, Qclass: dns.ClassINET}
 }
 
-// TestAnswersLoopback checks that A and AAAA queries for the apex, a subdomain
-// and nested subdomains are answered with loopback addresses.
+// TestAnswersLoopback checks that A queries for the apex, a subdomain and
+// nested subdomains are answered with the loopback address.
 func TestAnswersLoopback(t *testing.T) {
 	addr := start(t, testDomain)
 
@@ -92,20 +93,23 @@ func TestAnswersLoopback(t *testing.T) {
 			})
 		}
 	}
+}
 
-	for _, name := range names {
-		t.Run("AAAA/"+name, func(t *testing.T) {
+// TestAnswersAAAAWithIPv6 checks that AAAA is answered with ::1 when IPv6 is
+// enabled.
+func TestAnswersAAAAWithIPv6(t *testing.T) {
+	addr := start(t, testDomain, true)
+
+	for _, name := range []string{"localapp.", "app1.localapp.", "api.app1.localapp."} {
+		t.Run(name, func(t *testing.T) {
 			resp := exchange(t, addr, "udp", question(name, dns.TypeAAAA))
 			assertRcode(t, resp, dns.RcodeSuccess)
 			if len(resp.Answer) != 1 {
 				t.Fatalf("answer count = %d, want 1", len(resp.Answer))
 			}
 			aaaa, ok := resp.Answer[0].(*dns.AAAA)
-			if !ok {
-				t.Fatalf("answer type = %T, want *dns.AAAA", resp.Answer[0])
-			}
-			if !aaaa.AAAA.Equal(net.IPv6loopback) {
-				t.Errorf("AAAA = %v, want ::1", aaaa.AAAA)
+			if !ok || !aaaa.AAAA.Equal(net.IPv6loopback) {
+				t.Errorf("answer = %v, want AAAA ::1", resp.Answer[0])
 			}
 		})
 	}
@@ -155,12 +159,12 @@ func TestRefusedOutsideDomain(t *testing.T) {
 	}
 }
 
-// TestNoDataForOtherTypes checks that types other than A/AAAA in the target
-// domain yield NOERROR with an empty answer (NODATA).
+// TestNoDataForOtherTypes checks that types other than A in the target domain
+// yield NODATA with an SOA in the authority section. AAAA is NODATA by default.
 func TestNoDataForOtherTypes(t *testing.T) {
 	addr := start(t, testDomain)
 
-	types := []uint16{dns.TypeMX, dns.TypeTXT, dns.TypeSOA, dns.TypeNS, dns.TypeCNAME, dns.TypeSRV, dns.TypeANY}
+	types := []uint16{dns.TypeAAAA, dns.TypeMX, dns.TypeTXT, dns.TypeSOA, dns.TypeNS, dns.TypeCNAME, dns.TypeSRV, dns.TypeANY}
 	for _, qtype := range types {
 		t.Run(dns.TypeToString[qtype], func(t *testing.T) {
 			resp := exchange(t, addr, "udp", question("app1.localapp.", qtype))
@@ -170,6 +174,9 @@ func TestNoDataForOtherTypes(t *testing.T) {
 			}
 			if !resp.Authoritative {
 				t.Error("the AA bit is not set")
+			}
+			if len(resp.Ns) != 1 || resp.Ns[0].Header().Rrtype != dns.TypeSOA {
+				t.Errorf("authority = %v, want one SOA", resp.Ns)
 			}
 		})
 	}

@@ -71,7 +71,8 @@ release. `install.sh` is the checksum-verified curl installer.
 - Language: code comments, CLI messages, SKILL.md, README.md, DESIGN.md in
   English; TODO.md and README.ja.md in Japanese.
 - Security invariants (see DESIGN.md "Security" before touching):
-  - all listeners bind `127.0.0.1`
+  - all listeners bind loopback only (`127.0.0.1`, `::1`); AAAA is answered
+    only while the `::1` listeners are up
   - certificate issuance only within the configured domain (CA Name
     Constraints + code guard, both tested)
   - SNI validated before issuance/caching (path-traversal tests required)

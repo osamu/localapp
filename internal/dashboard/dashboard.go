@@ -40,8 +40,7 @@ type Options struct {
 	Domain string
 	// Version is the daemon version to display.
 	Version string
-	// Listeners is the listener map to display (the value of
-	// config.Listeners()).
+	// Listeners is the listener map to display.
 	Listeners map[string]string
 	// ProbeTimeout is the TCP connect timeout of liveness probes. 0 means the
 	// default.
